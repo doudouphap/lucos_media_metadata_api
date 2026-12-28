@@ -57,6 +57,25 @@ Send `"img": []` to remove it. A change to `img` alone is sent to Loganne at lev
 
 **Albums and artists** have an optional `image` field, accepted by `POST /v3/albums`, `PUT /v3/albums/{id}` and the `artists` equivalents. On `PUT`, leaving `image` out keeps it and `""` clears it. `name` is still required. When merging, the target keeps its image, or takes the first one from the sources.
 
+**Matching images to albums by their tracks.** `PUT /v3/albums/images` takes a full list of images, each with the URLs of the tracks it goes with:
+
+```
+PUT /v3/albums/images
+{"images": [{"url": "https://images.l42.eu/images/...", "trackUrls": ["https://private.l42.eu/...", "https://private.l42.eu/..."]}]}
+```
+
+An image belongs to an album if more than half of the tracks listed with it are on that album, **and** more than half of the album's tracks are listed with it. Only URLs which are the `url` of a track in this API count; others are ignored, and a repeat within one image counts once.
+
+Every matching album gets the image, and **every other album has its image cleared: each request replaces any album image set another way**. This happens in one transaction, so if anything fails, nothing changes. An `albumUpdated` event at level `detail` is sent to Loganne in the background for each album whose image changed.
+
+The response gives the number of albums which now have an image, and the entries which matched none, as they were sent:
+
+```
+{"matched": 239, "unmatched": [{"url": "...", "trackUrls": ["..."]}]}
+```
+
+A request is refused with a `400` if it isn't valid JSON, `images` is missing or empty, an entry's `trackUrls` is missing or empty, or the same track URL is listed in two entries (`bad_request`), or an entry's `url` isn't an `http` or `https` URL (`invalid_image`).
+
 Wherever a track is returned, its `album` and `artist` tags include the `image` of each, if it has one. That field is read-only.
 
 ## Backing Up

@@ -53,7 +53,8 @@ func (mock MockLoganne) collectionPost(eventType string, humanReadable string, u
 	lastLoganneAlbum = AlbumV3{}
 	loganneRequestCount++
 }
-func (mock MockLoganne) albumPost(eventType string, humanReadable string, album AlbumV3, withURL bool) {
+func (mock MockLoganne) albumPost(eventType string, humanReadable string, album AlbumV3, withURL bool, level string) {
+	lastLoganneLevel = level
 	lastLoganneType = eventType
 	lastLoganneMessage = humanReadable
 	lastLoganneTrack = Track{}

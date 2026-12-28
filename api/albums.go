@@ -165,7 +165,7 @@ func (store Datastore) createAlbum(name string, image *string) (album AlbumV3, e
 		URI:   store.albumURI(int(id64)),
 		Image: image,
 	}
-	store.Loganne.albumPost("albumCreated", "Album \""+name+"\" created", album, true)
+	store.Loganne.albumPost("albumCreated", "Album \""+name+"\" created", album, true, "")
 	return
 }
 
@@ -235,7 +235,7 @@ func (store Datastore) updateAlbum(id int, name string, image *string) (album Al
 	if err != nil {
 		return
 	}
-	store.Loganne.albumPost("albumUpdated", "Album \""+name+"\" updated", album, true)
+	store.Loganne.albumPost("albumUpdated", "Album \""+name+"\" updated", album, true, "")
 	return
 }
 
@@ -261,7 +261,7 @@ func (store Datastore) deleteAlbum(id int) error {
 	if err != nil {
 		return err
 	}
-	store.Loganne.albumPost("albumDeleted", "Album \""+album.Name+"\" deleted", album, false)
+	store.Loganne.albumPost("albumDeleted", "Album \""+album.Name+"\" deleted", album, false, "")
 	return nil
 }
 
@@ -466,6 +466,9 @@ func (store Datastore) AlbumsV3Controller(w http.ResponseWriter, r *http.Request
 		default:
 			MethodNotAllowed(w, []string{"GET", "POST"})
 		}
+	} else if len(pathparts) == 2 && pathparts[1] == "images" {
+		// /v3/albums/images
+		store.albumImagesController(w, r)
 	} else if len(pathparts) == 2 && pathparts[1] == "merge" {
 		// /v3/albums/merge
 		if r.Method != "POST" {

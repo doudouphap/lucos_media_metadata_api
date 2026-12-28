@@ -15,7 +15,7 @@ type LoganneInterface interface {
     // level to include in the payload (e.g. "routine", "detail").
     post(string, string, Track, Track, string)
     collectionPost(string, string, Collection, Collection)
-    albumPost(string, string, AlbumV3, bool)
+    albumPost(string, string, AlbumV3, bool, string)
     albumMergedPost(string, string, AlbumV3, AlbumV3)
     artistPost(string, string, ArtistV3, bool)
     artistMergedPost(string, string, ArtistV3, ArtistV3)
@@ -71,7 +71,8 @@ func (loganne Loganne) post(eventType string, humanReadable string, updatedTrack
 	loganne.buildAndPost(data)
 }
 
-func (loganne Loganne) albumPost(eventType string, humanReadable string, album AlbumV3, withURL bool) {
+// An empty level leaves the field out of the event.
+func (loganne Loganne) albumPost(eventType string, humanReadable string, album AlbumV3, withURL bool, level string) {
 	slog.Debug("Posting to loganne", "eventType", eventType, "humanReadable", humanReadable, "album", album)
 
 	data := map[string]interface{}{
@@ -79,6 +80,9 @@ func (loganne Loganne) albumPost(eventType string, humanReadable string, album A
 		"type":          eventType,
 		"humanReadable": humanReadable,
 		"album":         album,
+	}
+	if level != "" {
+		data["level"] = level
 	}
 	if withURL && album.URI != "" {
 		data["url"] = album.URI
