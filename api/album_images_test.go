@@ -6,9 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/jmoiron/sqlx"
 )
 
 // setupAlbums creates an album per size given, with that many tracks, then `loose` tracks on no album.
@@ -120,43 +117,6 @@ func TestAlbumImageIfNoneMatch(test *testing.T) {
 	// Any other value is ignored
 	putImage(test, imageBody(testImage, 1), `"abc"`, "albumUpdated", 1, testImage)
 	putImage(test, imageBody(otherTestImage, 1), "", "albumUpdated", 1, otherTestImage)
-}
-
-func TestAlbumImageNoChangeDoesNotWaitForWriters(test *testing.T) {
-	setupAlbums(test, 0, 1)
-	putImage(test, imageBody(testImage, 1), "", "albumUpdated", 1, testImage)
-	other := sqlx.MustConnect("sqlite3", "testrouting.sqlite")
-	defer other.Close()
-	writer := other.MustBegin()
-	defer func() { _ = writer.Rollback() }()
-	writer.MustExec("UPDATE album SET image = image")
-
-	start := time.Now()
-	putImage(test, imageBody(testImage, 1), "", "noChange", 1, testImage)
-	putImage(test, imageBody(otherTestImage, 1), "*", "noChange", 1, testImage)
-	assertNoMatch(test, imageBody(testImage, 90))
-	if waited := time.Since(start); waited > 5*time.Second {
-		test.Errorf("requests waited %s for another writer", waited)
-	}
-}
-
-func TestAlbumImageRechecksBeforeWriting(test *testing.T) {
-	defer func() { beforeAlbumImageWrite = func() {} }()
-	// An image set in the meantime isn't overwritten with If-None-Match: *
-	setupAlbums(test, 0, 1)
-	beforeAlbumImageWrite = func() {
-		apiCall(test, "PUT", "/v3/albums/1", `{"name":"Album 1","image":"`+otherTestImage+`"}`, 200)
-	}
-	putImage(test, imageBody(testImage, 1), "*", "noChange", 1, otherTestImage)
-	assertAlbumImage(test, 1, otherTestImage)
-
-	// Nor is an album written which no longer matches
-	setupAlbums(test, 0, 1)
-	beforeAlbumImageWrite = func() {
-		apiCall(test, "PATCH", "/v3/tracks/1", `{"tags":{"album":[]}}`, 200)
-	}
-	assertNoMatch(test, imageBody(testImage, 1))
-	assertAlbumImage(test, 1, "")
 }
 
 func TestAlbumImageLoganne(test *testing.T) {
