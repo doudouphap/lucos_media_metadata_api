@@ -54,7 +54,7 @@ func (server AuthentictedServer) checkAuth(request *http.Request) (bool, bool) {
 	key := authHeaderParts[1]
 	client, found := server.allowedKeys[key]
 	if !found {
-		slog.Debug("Authentication failed", "key", key)
+		slog.Debug("Authentication failed")
 		return false, false
 	}
 	slog.Debug("Request successfully authenticated", "client", client)
