@@ -7,60 +7,45 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/jmoiron/sqlx"
+
 	"lucos_media_metadata_api/predicateconfig"
 )
 
 var errNoAlbumMatch = errors.New("No album matches these tracks")
 
-// setAlbumImageByTracks sets the image of the album which the tracks are from.
-// An album matches if more than half of the tracks are on it, and they are more than half of its tracks.
-// With onlyMissing, an album which already has an image is left alone.
-func (store Datastore) setAlbumImageByTracks(image string, fingerprints []string, onlyMissing bool) (album AlbumV3, changed bool, err error) {
-	tx, err := store.DB.Beginx()
-	if err != nil {
-		return
-	}
-	defer func() { _ = tx.Rollback() }()
-	// Take the write lock before reading, so that nothing can change between reading and writing.
-	if _, err = tx.Exec("UPDATE album SET image = image WHERE 0"); err != nil {
-		return
-	}
+// beforeAlbumImageWrite lets tests make changes between the first check and the write.
+var beforeAlbumImageWrite = func() {}
 
-	// Lists are passed as JSON, so that their length isn't limited by the number of query parameters.
+// Selects the URI of the album which more than half of the listed tracks are on, if they're also more than half of its tracks.
+// The CAST lets the index on tag.trackid, a text column, be used.
+const albumMatchQuery = `
+WITH listed AS (SELECT CAST(id AS TEXT) AS id FROM track WHERE fingerprint IN (SELECT value FROM json_each($1)))
+SELECT uri FROM listed JOIN tag ON tag.trackid = listed.id AND tag.predicateid = 'album'
+GROUP BY uri
+HAVING COUNT(DISTINCT trackid) * 2 > (SELECT COUNT(*) FROM listed)
+   AND COUNT(DISTINCT trackid) * 2 > (SELECT COUNT(DISTINCT trackid) FROM tag AS album_tag WHERE album_tag.predicateid = 'album' AND album_tag.uri = tag.uri)`
+
+// matchAlbum finds the album which the tracks are from, and whether its image needs writing.
+func (store Datastore) matchAlbum(tx *sqlx.Tx, image string, fingerprints []string, onlyMissing bool) (album AlbumV3, needsWrite bool, err error) {
+	// Passed as JSON, so that the length isn't limited by the number of query parameters.
 	fingerprintsJSON, err := json.Marshal(fingerprints)
 	if err != nil {
 		return
 	}
-	var trackIDs []string
-	if err = tx.Select(&trackIDs, "SELECT id FROM track WHERE fingerprint IN (SELECT value FROM json_each($1))", string(fingerprintsJSON)); err != nil {
-		return
-	}
-	trackIDsJSON, err := json.Marshal(trackIDs)
-	if err != nil {
-		return
-	}
-	// Only one album can have more than half of the tracks, as a track is on at most one.
-	var best struct {
-		URI    string `db:"uri"`
-		Shared int    `db:"shared"`
-	}
-	err = tx.Get(&best, "SELECT uri, COUNT(DISTINCT trackid) AS shared FROM tag WHERE predicateid = 'album' AND trackid IN (SELECT value FROM json_each($1)) GROUP BY uri ORDER BY shared DESC LIMIT 1", string(trackIDsJSON))
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && best.Shared*2 <= len(trackIDs)) {
+	// Only one album can match, as a track is on at most one.
+	var uri string
+	err = tx.Get(&uri, albumMatchQuery, string(fingerprintsJSON))
+	if errors.Is(err, sql.ErrNoRows) {
 		err = errNoAlbumMatch
 	}
 	if err != nil {
 		return
 	}
-	var albumSize int
-	if err = tx.Get(&albumSize, "SELECT COUNT(DISTINCT trackid) FROM tag WHERE predicateid = 'album' AND uri = $1", best.URI); err != nil {
-		return
+	id, err := ParseAlbumIDFromURI(uri)
+	if err != nil {
+		return album, false, errNoAlbumMatch
 	}
-	id, parseErr := ParseAlbumIDFromURI(best.URI)
-	if parseErr != nil || best.Shared*2 <= albumSize {
-		err = errNoAlbumMatch
-		return
-	}
-
 	var row struct {
 		Name  string         `db:"name"`
 		Image sql.NullString `db:"image"`
@@ -73,10 +58,40 @@ func (store Datastore) setAlbumImageByTracks(image string, fingerprints []string
 		return
 	}
 	album = AlbumV3{ID: id, Name: row.Name, URI: store.albumURI(id), Image: nullStringToPtr(row.Image)}
-	if album.Image != nil && (onlyMissing || *album.Image == image) {
+	needsWrite = album.Image == nil || (!onlyMissing && *album.Image != image)
+	return
+}
+
+// setAlbumImageByTracks sets the image of the album which the tracks are from.
+// An album matches if more than half of the tracks are on it, and they are more than half of its tracks.
+// With onlyMissing, an album which already has an image is left alone.
+func (store Datastore) setAlbumImageByTracks(image string, fingerprints []string, onlyMissing bool) (album AlbumV3, changed bool, err error) {
+	// Most requests change nothing, so check first without taking the write lock.
+	readTx, err := store.DB.Beginx()
+	if err != nil {
 		return
 	}
-	if _, err = tx.Exec("UPDATE album SET image = $1 WHERE id = $2", image, id); err != nil {
+	album, needsWrite, err := store.matchAlbum(readTx, image, fingerprints, onlyMissing)
+	_ = readTx.Rollback()
+	if err != nil || !needsWrite {
+		return
+	}
+	beforeAlbumImageWrite()
+
+	tx, err := store.DB.Beginx()
+	if err != nil {
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Take the write lock, then match again, as things may have changed since the first check.
+	if _, err = tx.Exec("UPDATE album SET image = image WHERE 0"); err != nil {
+		return
+	}
+	album, needsWrite, err = store.matchAlbum(tx, image, fingerprints, onlyMissing)
+	if err != nil || !needsWrite {
+		return
+	}
+	if _, err = tx.Exec("UPDATE album SET image = $1 WHERE id = $2", image, album.ID); err != nil {
 		return
 	}
 	if err = tx.Commit(); err != nil {
