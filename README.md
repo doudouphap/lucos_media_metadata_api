@@ -57,6 +57,23 @@ Send `"img": []` to remove it. A change to `img` alone is sent to Loganne at lev
 
 **Albums and artists** have an optional `image` field, accepted by `POST /v3/albums`, `PUT /v3/albums/{id}` and the `artists` equivalents. On `PUT`, leaving `image` out keeps it and `""` clears it. `name` is still required. When merging, the target keeps its image, or takes the first one from the sources.
 
+**Setting an album's image from a list of its tracks.** `PUT /v3/albums/image` takes an image and the fingerprints of the tracks it goes with, so the client doesn't need to know about albums:
+
+```
+PUT /v3/albums/image
+{"image": "https://images.l42.eu/images/...", "trackFingerprints": ["AQAB...", "AQAC..."]}
+```
+
+The image belongs to an album if more than half of the listed tracks are on that album, **and** more than half of the album's tracks are listed. Only fingerprints of tracks in this API count; others are ignored, and a repeat counts once. No other album is changed.
+
+The album's image is replaced, unless the request has the header `If-None-Match: *`, which leaves alone an album which already has one. The response is the album, with an `Album-Action` header of `albumUpdated` if the image was set or replaced, or `noChange`. Only `albumUpdated` sends an event to Loganne, at level `detail`.
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `bad_request` | The body can't be parsed, a field has the wrong type, or `trackFingerprints` is missing or empty |
+| 400 | `invalid_image` | `image` isn't an `http` or `https` URL. This endpoint can't clear an image; `PUT /v3/albums/{id}` does that |
+| 404 | `no_match` | No album meets both rules |
+
 Wherever a track is returned, its `album` and `artist` tags include the `image` of each, if it has one. That field is read-only.
 
 ## Backing Up
