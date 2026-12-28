@@ -171,3 +171,25 @@ func TestImagesInRDF(test *testing.T) {
 		assertContains(test, body, "<"+image+">")
 	}
 }
+
+func TestTrackImageLoganneWithIfNoneMatch(test *testing.T) {
+	cases := []struct {
+		name, existingTags, url, message, level string
+	}{
+		{"only img missing", `"title":[{"name":"Song"}]`, "http://example.org/a", `Track "Song" image changed`, "detail"},
+		{"img and title missing", ``, "http://example.org/a", `Track "Song" updated`, "routine"},
+		{"img missing and url changing", `"title":[{"name":"Song"}]`, "http://example.org/moved", `Track "Song" updated`, "routine"},
+	}
+	for _, testCase := range cases {
+		clearData()
+		apiCall(test, "PUT", "/v3/tracks?fingerprint=a", `{"fingerprint":"a","duration":1,"url":"http://example.org/a","tags":{`+testCase.existingTags+`}}`, 200)
+		before := loganneRequestCount
+		request := basicRequest(test, "PUT", "/v3/tracks?fingerprint=a", `{"fingerprint":"a","duration":1,"url":"`+testCase.url+`","tags":{"title":[{"name":"Song"}],"img":[{"name":"`+testImage+`"}]}}`)
+		request.Header.Set("If-None-Match", "*")
+		response, body := rawCall(test, request)
+		assertEqual(test, testCase.name+" status "+body, 200, response.StatusCode)
+		assertEqual(test, testCase.name+" events", before+1, loganneRequestCount)
+		assertEqual(test, testCase.name+" message", testCase.message, lastLoganneMessage)
+		assertEqual(test, testCase.name+" level", testCase.level, lastLoganneLevel)
+	}
+}

@@ -160,7 +160,7 @@ func stringSlicesEqual(a, b []string) bool {
 // existingTrack is used to distinguish "field is set to current value" (no scalar
 // change) from "field is genuinely changing" — the request handler populates filter
 // fields (e.g. URL) on the changeset even for tag-only PATCHes.
-func getBespokeLoganneMessage(changeSet TrackV3, existingTrack Track, trackName string) (string, string) {
+func getBespokeLoganneMessage(changeSet TrackV3, existingTrack Track, trackName string, onlyMissing bool) (string, string) {
 	if changeSet.Fingerprint != "" && changeSet.Fingerprint != existingTrack.Fingerprint {
 		return "", ""
 	}
@@ -179,6 +179,10 @@ func getBespokeLoganneMessage(changeSet TrackV3, existingTrack Track, trackName 
 	var bespokeMsg string
 	var bespokeLevel string
 	for predicateID := range changeSet.Tags {
+		// As in updateNeeded, onlyMissing leaves a tag alone if the track already has a value for it.
+		if onlyMissing && existingTrack.Tags.GetValue(predicateID) != "" {
+			continue
+		}
 		config := predicateconfig.GetConfig(predicateID)
 		if config.LoganneSilent {
 			continue
@@ -324,7 +328,7 @@ func (store Datastore) updateCreateTrackDataByField(filterField string, value in
 	}
 	if existingTrack.ID > 0 {
 		action = "trackUpdated"
-		humanReadable, level := getBespokeLoganneMessage(track, existingTrack, storedTrack.getName())
+		humanReadable, level := getBespokeLoganneMessage(track, existingTrack, storedTrack.getName(), onlyMissing)
 		if humanReadable == "" {
 			humanReadable = "Track " + storedTrack.getName() + " updated"
 			level = "routine"
