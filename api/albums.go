@@ -466,9 +466,9 @@ func (store Datastore) AlbumsV3Controller(w http.ResponseWriter, r *http.Request
 		default:
 			MethodNotAllowed(w, []string{"GET", "POST"})
 		}
-	} else if len(pathparts) == 2 && pathparts[1] == "images" {
-		// /v3/albums/images
-		store.albumImagesController(w, r)
+	} else if len(pathparts) == 2 && pathparts[1] == "image" {
+		// /v3/albums/image
+		store.albumImageController(w, r)
 	} else if len(pathparts) == 2 && pathparts[1] == "merge" {
 		// /v3/albums/merge
 		if r.Method != "POST" {

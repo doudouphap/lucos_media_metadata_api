@@ -9,17 +9,14 @@ import (
 )
 
 // setupAlbums creates an album per size given, with that many tracks, then `loose` tracks on no album.
-// Track URLs are http://example.org/1, /2 and so on, in that order.
+// Track fingerprints are f1, f2 and so on, in that order.
 func setupAlbums(test *testing.T, loose int, sizes ...int) {
 	test.Helper()
 	clearData()
-	previous := runInBackground
-	runInBackground = func(work func()) { work() }
-	test.Cleanup(func() { runInBackground = previous })
 	track := 0
 	addTrack := func(tags string) {
 		track++
-		apiCall(test, "PUT", fmt.Sprintf("/v3/tracks?url=http%%3A%%2F%%2Fexample.org%%2F%d", track), fmt.Sprintf(`{"fingerprint":"f%d","duration":1,"url":"http://example.org/%d","tags":{%s}}`, track, track, tags), 200)
+		apiCall(test, "PUT", fmt.Sprintf("/v3/tracks?fingerprint=f%d", track), fmt.Sprintf(`{"fingerprint":"f%d","duration":1,"url":"http://example.org/%d","tags":{%s}}`, track, track, tags), 200)
 	}
 	for i, size := range sizes {
 		apiCall(test, "POST", "/v3/albums", fmt.Sprintf(`{"name":"Album %d"}`, i+1), 201)
@@ -32,137 +29,150 @@ func setupAlbums(test *testing.T, loose int, sizes ...int) {
 	}
 }
 
-func imageEntry(image string, tracks ...int) string {
-	urls := make([]string, len(tracks))
+func imageBody(image string, tracks ...int) string {
+	fingerprints := make([]string, len(tracks))
 	for i, track := range tracks {
-		urls[i] = fmt.Sprintf(`"http://example.org/%d"`, track)
+		fingerprints[i] = fmt.Sprintf(`"f%d"`, track)
 	}
-	return fmt.Sprintf(`{"url":"%s","trackUrls":[%s]}`, image, strings.Join(urls, ","))
+	return fmt.Sprintf(`{"image":"%s","trackFingerprints":[%s]}`, image, strings.Join(fingerprints, ","))
 }
 
-func putImages(test *testing.T, status int, entries ...string) string {
-	test.Helper()
-	return apiCall(test, "PUT", "/v3/albums/images", `{"images":[`+strings.Join(entries, ",")+`]}`, status)
+func albumJSON(id int, image string) string {
+	if image == "" {
+		return fmt.Sprintf(`{"id":%d,"name":"Album %d","uri":"/albums/%d"}`, id, id, id)
+	}
+	return fmt.Sprintf(`{"id":%d,"name":"Album %d","uri":"/albums/%d","image":"%s"}`, id, id, id, image)
 }
 
 func assertAlbumImage(test *testing.T, id int, image string) {
 	test.Helper()
-	expected := fmt.Sprintf(`{"id":%d,"name":"Album %d","uri":"/albums/%d"}`, id, id, id)
-	if image != "" {
-		expected = fmt.Sprintf(`{"id":%d,"name":"Album %d","uri":"/albums/%d","image":"%s"}`, id, id, id, image)
-	}
-	makeRequest(test, "GET", fmt.Sprintf("/v3/albums/%d", id), "", 200, expected, true)
+	makeRequest(test, "GET", fmt.Sprintf("/v3/albums/%d", id), "", 200, albumJSON(id, image), true)
 }
 
-func assertResult(test *testing.T, body string, matched int, unmatched ...string) {
+// putImage sends the request and checks the status, the Album-Action header and the returned album.
+func putImage(test *testing.T, body string, ifNoneMatch string, action string, id int, image string) {
 	test.Helper()
-	expected := fmt.Sprintf(`{"matched":%d,"unmatched":[%s]}`, matched, strings.Join(unmatched, ","))
-	if equal, err := AreEqualJSON(body, expected); err != nil || !equal {
-		test.Errorf("expected %s, got %s", expected, body)
+	request := basicRequest(test, "PUT", "/v3/albums/image", body)
+	if ifNoneMatch != "" {
+		request.Header.Set("If-None-Match", ifNoneMatch)
+	}
+	response, responseBody := rawCall(test, request)
+	assertEqual(test, "status", 200, response.StatusCode)
+	assertEqual(test, "Album-Action", action, response.Header.Get("Album-Action"))
+	if equal, err := AreEqualJSON(responseBody, albumJSON(id, image)); err != nil || !equal {
+		test.Errorf("expected %s, got %s", albumJSON(id, image), responseBody)
 	}
 }
 
-func TestAlbumImagesMatchingAndUnmatched(test *testing.T) {
-	setupAlbums(test, 1, 2)
-	assertResult(test, putImages(test, 200, imageEntry(testImage, 1, 2), imageEntry(otherTestImage, 3)), 1, imageEntry(otherTestImage, 3))
-	assertAlbumImage(test, 1, testImage)
+func assertNoMatch(test *testing.T, body string) {
+	test.Helper()
+	response := apiCall(test, "PUT", "/v3/albums/image", body, 404)
+	assertContains(test, response, `"code":"no_match"`)
+	assertContains(test, response, `"error":"No album matches these tracks"`)
 }
 
-func TestAlbumImagesExactlyHalfIsNotAMatch(test *testing.T) {
+func TestAlbumImageMatchChangesOnlyThatAlbum(test *testing.T) {
+	setupAlbums(test, 0, 2, 2)
+	apiCall(test, "PUT", "/v3/albums/2", `{"name":"Album 2","image":"`+otherTestImage+`"}`, 200)
+	putImage(test, imageBody(testImage, 1, 2), "", "albumUpdated", 1, testImage)
+	assertAlbumImage(test, 1, testImage)
+	assertAlbumImage(test, 2, otherTestImage)
+}
+
+func TestAlbumImageNoMatch(test *testing.T) {
+	setupAlbums(test, 2, 1)
+	before := loganneRequestCount
+	assertNoMatch(test, imageBody(testImage, 2, 3))
+	assertNoMatch(test, imageBody(testImage, 90, 91))
+	assertAlbumImage(test, 1, "")
+	assertEqual(test, "events", before, loganneRequestCount)
+}
+
+func TestAlbumImageExactlyHalfIsNotAMatch(test *testing.T) {
 	// Half of the listed tracks are on the album
 	setupAlbums(test, 2, 2)
-	assertResult(test, putImages(test, 200, imageEntry(testImage, 1, 2, 3, 4)), 0, imageEntry(testImage, 1, 2, 3, 4))
+	assertNoMatch(test, imageBody(testImage, 1, 2, 3, 4))
 	assertAlbumImage(test, 1, "")
 	// Half of the album's tracks are listed
 	setupAlbums(test, 0, 4)
-	assertResult(test, putImages(test, 200, imageEntry(testImage, 1, 2)), 0, imageEntry(testImage, 1, 2))
+	assertNoMatch(test, imageBody(testImage, 1, 2))
 	assertAlbumImage(test, 1, "")
 }
 
-func TestAlbumImagesClearsOtherAlbums(test *testing.T) {
-	setupAlbums(test, 0, 1, 1)
-	apiCall(test, "PUT", "/v3/albums/2", `{"name":"Album 2","image":"`+otherTestImage+`"}`, 200)
-	putImages(test, 200, imageEntry(testImage, 1))
-	assertAlbumImage(test, 1, testImage)
-	assertAlbumImage(test, 2, "")
-}
-
-func TestAlbumImagesUnknownAndRepeatedURLs(test *testing.T) {
-	// Unknown URLs don't count against the match
+func TestAlbumImageUnknownAndRepeatedFingerprints(test *testing.T) {
+	// Unknown fingerprints don't count against the match
 	setupAlbums(test, 1, 3)
-	assertResult(test, putImages(test, 200, imageEntry(testImage, 1, 2, 90, 91, 92)), 1)
+	putImage(test, imageBody(testImage, 1, 2, 90, 91, 92), "", "albumUpdated", 1, testImage)
 	// Repeats don't count twice, either towards the album or against it
-	assertResult(test, putImages(test, 200, imageEntry(testImage, 1, 1, 1)), 0, imageEntry(testImage, 1, 1, 1))
-	assertResult(test, putImages(test, 200, imageEntry(testImage, 1, 2, 4, 4, 4)), 1)
+	assertNoMatch(test, imageBody(testImage, 1, 1, 1))
+	putImage(test, imageBody(testImage, 1, 2, 4, 4, 4), "", "noChange", 1, testImage)
 }
 
-func TestAlbumImagesSameImageTwice(test *testing.T) {
-	setupAlbums(test, 1, 1, 1)
-	assertResult(test, putImages(test, 200, imageEntry(testImage, 1), imageEntry(testImage, 2), imageEntry(testImage, 3)), 2, imageEntry(testImage, 3))
-	assertAlbumImage(test, 1, testImage)
-	assertAlbumImage(test, 2, testImage)
-}
-
-func TestAlbumImagesLoganne(test *testing.T) {
-	setupAlbums(test, 0, 1, 1)
-	before := loganneRequestCount
-	putImages(test, 200, imageEntry(testImage, 1))
-	assertEqual(test, "events for one changed album", before+1, loganneRequestCount)
-	assertEqual(test, "type", "albumUpdated", lastLoganneType)
-	assertEqual(test, "message", `Album "Album 1" image changed`, lastLoganneMessage)
-	assertEqual(test, "level", "detail", lastLoganneLevel)
-	assertEqual(test, "url included", true, lastLoganneAlbumWithURL)
-	putImages(test, 200, imageEntry(testImage, 1))
-	assertEqual(test, "events for a repeated request", before+1, loganneRequestCount)
-	putImages(test, 200, imageEntry(testImage, 2))
-	assertEqual(test, "events for one set and one cleared", before+3, loganneRequestCount)
-}
-
-func TestAlbumImagesLoganneIsSentInTheBackground(test *testing.T) {
+func TestAlbumImageIfNoneMatch(test *testing.T) {
 	setupAlbums(test, 0, 1)
-	var pending func()
-	runInBackground = func(work func()) { pending = work }
-	before := loganneRequestCount
-	putImages(test, 200, imageEntry(testImage, 1))
-	assertEqual(test, "events before the background work", before, loganneRequestCount)
-	pending()
-	assertEqual(test, "events after it", before+1, loganneRequestCount)
+	// With no image yet, the header doesn't stop one being set
+	putImage(test, imageBody(otherTestImage, 1), "*", "albumUpdated", 1, otherTestImage)
+	putImage(test, imageBody(testImage, 1), "*", "noChange", 1, otherTestImage)
+	assertAlbumImage(test, 1, otherTestImage)
+	// Any other value is ignored
+	putImage(test, imageBody(testImage, 1), `"abc"`, "albumUpdated", 1, testImage)
+	putImage(test, imageBody(otherTestImage, 1), "", "albumUpdated", 1, otherTestImage)
 }
 
-func TestAlbumImagesErrorsChangeNothing(test *testing.T) {
+func TestAlbumImageLoganne(test *testing.T) {
+	for _, header := range []string{"", "*"} {
+		setupAlbums(test, 0, 1)
+		before := loganneRequestCount
+		putImage(test, imageBody(testImage, 1), header, "albumUpdated", 1, testImage)
+		assertEqual(test, "events", before+1, loganneRequestCount)
+		assertEqual(test, "type", "albumUpdated", lastLoganneType)
+		assertEqual(test, "message", `Album "Album 1" image changed`, lastLoganneMessage)
+		assertEqual(test, "level", "detail", lastLoganneLevel)
+		assertEqual(test, "url included", true, lastLoganneAlbumWithURL)
+		putImage(test, imageBody(testImage, 1), header, "noChange", 1, testImage)
+		assertEqual(test, "events for a repeated request", before+1, loganneRequestCount)
+	}
+}
+
+func TestAlbumImageErrors(test *testing.T) {
 	setupAlbums(test, 0, 1)
 	apiCall(test, "PUT", "/v3/albums/1", `{"name":"Album 1","image":"`+otherTestImage+`"}`, 200)
 	before := loganneRequestCount
-	valid := imageEntry(testImage, 1)
-	for body, code := range map[string]string{
-		`not json`:      "bad_request",
-		`{}`:            "bad_request",
-		`{"images":[]}`: "bad_request",
-		`{"images":[` + valid + `,{"url":"` + testImage + `"}]}`:                "bad_request",
-		`{"images":[` + valid + `,{"url":"` + testImage + `","trackUrls":[]}]}`: "bad_request",
-		`{"images":[` + valid + `,` + imageEntry(otherTestImage, 1) + `]}`:      "bad_request",
-		`{"images":[` + valid + `,{"trackUrls":["x"]}]}`:                        "invalid_image",
-		`{"images":[` + valid + `,{"url":"","trackUrls":["x"]}]}`:               "invalid_image",
-		`{"images":[` + valid + `,{"url":"ftp://a/b","trackUrls":["x"]}]}`:      "invalid_image",
-	} {
-		assertContains(test, apiCall(test, "PUT", "/v3/albums/images", body, 400), `"code":"`+code+`"`)
+	const invalidJSON = "Request body must be valid JSON"
+	const noTracks = `Request body must include a non-empty \"trackFingerprints\" array`
+	const badImage = "image must be an http or https URL"
+	cases := []struct{ body, code, message string }{
+		{`not json`, "bad_request", invalidJSON},
+		{`[]`, "bad_request", invalidJSON},
+		{`{"image":5,"trackFingerprints":["f1"]}`, "bad_request", invalidJSON},
+		{`{"image":"` + testImage + `","trackFingerprints":"f1"}`, "bad_request", invalidJSON},
+		{`{"image":"` + testImage + `","trackFingerprints":[1]}`, "bad_request", invalidJSON},
+		{`{"image":"` + testImage + `"}`, "bad_request", noTracks},
+		{`{"image":"","trackFingerprints":[]}`, "bad_request", noTracks},
+		{`{"trackFingerprints":["f1"]}`, "invalid_image", badImage},
+		{`{"image":"","trackFingerprints":["f1"]}`, "invalid_image", badImage},
+		{`{"image":null,"trackFingerprints":["f1"]}`, "invalid_image", badImage},
+		{`{"image":"ftp://a/b","trackFingerprints":["unknown"]}`, "invalid_image", badImage},
+	}
+	for _, testCase := range cases {
+		response := apiCall(test, "PUT", "/v3/albums/image", testCase.body, 400)
+		assertContains(test, response, `"code":"`+testCase.code+`"`)
+		assertContains(test, response, `"error":"`+testCase.message+`"`)
 	}
 	assertAlbumImage(test, 1, otherTestImage)
 	assertEqual(test, "events", before, loganneRequestCount)
 }
 
-func TestAlbumImagesMethodAndScopes(test *testing.T) {
+func TestAlbumImageMethodAndScopes(test *testing.T) {
 	setupAlbums(test, 0, 1)
 	for _, method := range []string{"GET", "POST", "DELETE"} {
-		makeRequestWithUnallowedMethod(test, "/v3/albums/images", method, []string{"PUT"})
+		makeRequestWithUnallowedMethod(test, "/v3/albums/image", method, []string{"PUT"})
 	}
-	server.Close()
-	server = nil
 	store := DBInit("testrouting.sqlite", MockLoganne{})
 	scoped := httptest.NewServer(FrontController(store, "writer:test=writekey|media-metadata:write;reader:test=readkey|media-metadata:read"))
 	defer scoped.Close()
 	for key, status := range map[string]int{"writekey": 200, "readkey": 403} {
-		request, _ := http.NewRequest("PUT", scoped.URL+"/v3/albums/images", strings.NewReader(`{"images":[`+imageEntry(testImage, 1)+`]}`))
+		request, _ := http.NewRequest("PUT", scoped.URL+"/v3/albums/image", strings.NewReader(imageBody(testImage, 1)))
 		request.Header.Set("Authorization", "bearer "+key)
 		response, body := rawCall(test, request)
 		if response.StatusCode != status {
