@@ -1,7 +1,7 @@
 # ADR-0003: This API matches images to albums, and imports only fill in missing ones
 
 **Date:** 2026-12-28
-**Discussion:** [lucas42/lucos_media_metadata_api#383](https://github.com/lucas42/lucos_media_metadata_api/issues/383)
+**Discussion:** [lucas42/lucos_media_metadata_api#383](https://github.com/lucas42/lucos_media_metadata_api/issues/383), and [lucas42/lucos_media_import#243](https://github.com/lucas42/lucos_media_import/issues/243#issuecomment-8151214317) for how a track's `img` is set
 **Amends:** `lucos_images` [ADR-0001](https://github.com/lucas42/lucos_images/blob/main/docs/adr/0001-a-service-for-storing-and-serving-images.md), section 10
 
 ## Context
