@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,9 +16,10 @@ import (
 
 // AlbumV3 is the v3 wire representation of an album.
 type AlbumV3 struct {
-	ID   int    `json:"id"`
-	Name string `json:"name"`
-	URI  string `json:"uri"`
+	ID    int     `json:"id"`
+	Name  string  `json:"name"`
+	URI   string  `json:"uri"`
+	Image *string `json:"image,omitempty"`
 }
 
 // AlbumListV3 wraps a paginated list of albums.
@@ -71,8 +73,9 @@ func (store Datastore) getAllAlbums(rawpage, q string) (list AlbumListV3, err er
 	}
 
 	type albumRow struct {
-		ID   int    `db:"id"`
-		Name string `db:"name"`
+		ID    int            `db:"id"`
+		Name  string         `db:"name"`
+		Image sql.NullString `db:"image"`
 	}
 
 	var total int
@@ -83,13 +86,13 @@ func (store Datastore) getAllAlbums(rawpage, q string) (list AlbumListV3, err er
 		if err != nil {
 			return
 		}
-		err = store.DB.Select(&rows, "SELECT id, name FROM album WHERE name LIKE $1 ORDER BY name LIMIT $2 OFFSET $3", like, limit, offset)
+		err = store.DB.Select(&rows, "SELECT id, name, image FROM album WHERE name LIKE $1 ORDER BY name LIMIT $2 OFFSET $3", like, limit, offset)
 	} else {
 		err = store.DB.Get(&total, "SELECT COUNT(*) FROM album")
 		if err != nil {
 			return
 		}
-		err = store.DB.Select(&rows, "SELECT id, name FROM album ORDER BY name LIMIT $1 OFFSET $2", limit, offset)
+		err = store.DB.Select(&rows, "SELECT id, name, image FROM album ORDER BY name LIMIT $1 OFFSET $2", limit, offset)
 	}
 	if err != nil {
 		return
@@ -98,9 +101,10 @@ func (store Datastore) getAllAlbums(rawpage, q string) (list AlbumListV3, err er
 	albums := make([]AlbumV3, len(rows))
 	for i, row := range rows {
 		albums[i] = AlbumV3{
-			ID:   row.ID,
-			Name: row.Name,
-			URI:  store.albumURI(row.ID),
+			ID:    row.ID,
+			Name:  row.Name,
+			URI:   store.albumURI(row.ID),
+			Image: nullStringToPtr(row.Image),
 		}
 	}
 
@@ -116,11 +120,12 @@ func (store Datastore) getAllAlbums(rawpage, q string) (list AlbumListV3, err er
 // getAlbumByID returns a single album by its integer ID.
 func (store Datastore) getAlbumByID(id int) (album AlbumV3, err error) {
 	type albumRow struct {
-		ID   int    `db:"id"`
-		Name string `db:"name"`
+		ID    int            `db:"id"`
+		Name  string         `db:"name"`
+		Image sql.NullString `db:"image"`
 	}
 	var row albumRow
-	err = store.DB.Get(&row, "SELECT id, name FROM album WHERE id = $1", id)
+	err = store.DB.Get(&row, "SELECT id, name, image FROM album WHERE id = $1", id)
 	if err != nil {
 		if err.Error() == "sql: no rows in result set" {
 			err = errors.New("Album Not Found")
@@ -128,18 +133,22 @@ func (store Datastore) getAlbumByID(id int) (album AlbumV3, err error) {
 		return
 	}
 	album = AlbumV3{
-		ID:   row.ID,
-		Name: row.Name,
-		URI:  store.albumURI(row.ID),
+		ID:    row.ID,
+		Name:  row.Name,
+		URI:   store.albumURI(row.ID),
+		Image: nullStringToPtr(row.Image),
 	}
 	return
 }
 
 // createAlbum inserts a new album with the given name and returns the created AlbumV3.
 // Returns a "duplicate_name" error if the name already exists.
-func (store Datastore) createAlbum(name string) (album AlbumV3, err error) {
+func (store Datastore) createAlbum(name string, image *string) (album AlbumV3, err error) {
 	slog.Info("Create Album", "name", name)
-	result, err := store.DB.Exec("INSERT INTO album(name) VALUES($1)", name)
+	if image != nil && *image == "" {
+		image = nil
+	}
+	result, err := store.DB.Exec("INSERT INTO album(name, image) VALUES($1, $2)", name, image)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			err = errors.New("album_duplicate_name")
@@ -151,17 +160,26 @@ func (store Datastore) createAlbum(name string) (album AlbumV3, err error) {
 		return
 	}
 	album = AlbumV3{
-		ID:   int(id64),
-		Name: name,
-		URI:  store.albumURI(int(id64)),
+		ID:    int(id64),
+		Name:  name,
+		URI:   store.albumURI(int(id64)),
+		Image: image,
 	}
 	store.Loganne.albumPost("albumCreated", "Album \""+name+"\" created", album, true)
 	return
 }
 
-// updateAlbum renames an existing album.
+// updateAlbum renames an existing album and optionally sets (or, with "", clears) its image.
+// Nothing is written or sent to Loganne if neither would change.
 // Returns "Album Not Found" if the id doesn't exist.
-func (store Datastore) updateAlbum(id int, name string) (album AlbumV3, err error) {
+func (store Datastore) updateAlbum(id int, name string, image *string) (album AlbumV3, err error) {
+	current, err := store.getAlbumByID(id)
+	if err != nil {
+		return
+	}
+	if current.Name == name && !optionalFieldChanged(current.Image, image) {
+		return current, nil
+	}
 	slog.Info("Update Album", "id", id, "name", name)
 
 	// Wrap both operations in a transaction to ensure atomicity.
@@ -190,6 +208,12 @@ func (store Datastore) updateAlbum(id int, name string) (album AlbumV3, err erro
 		return
 	}
 
+	if image != nil {
+		if _, err = tx.Exec("UPDATE album SET image = NULLIF($1, '') WHERE id = $2", *image, id); err != nil {
+			return
+		}
+	}
+
 	// Cascade the name change to all tag rows referencing this album.
 	albumURI := store.albumURI(id)
 	_, err = tx.Exec(
@@ -207,10 +231,9 @@ func (store Datastore) updateAlbum(id int, name string) (album AlbumV3, err erro
 		return
 	}
 
-	album = AlbumV3{
-		ID:   id,
-		Name: name,
-		URI:  albumURI,
+	album, err = store.getAlbumByID(id)
+	if err != nil {
+		return
 	}
 	store.Loganne.albumPost("albumUpdated", "Album \""+name+"\" updated", album, true)
 	return
@@ -301,6 +324,19 @@ func (store Datastore) mergeAlbums(targetID int, sourceIDs []int) (album AlbumV3
 		}
 	}
 
+	// The target keeps its image; without one it takes the first from the sources.
+	if target.Image == nil {
+		for _, src := range sources {
+			if src.Image != nil {
+				if _, err = tx.Exec("UPDATE album SET image = $1 WHERE id = $2", *src.Image, targetID); err != nil {
+					return
+				}
+				target.Image = src.Image
+				break
+			}
+		}
+	}
+
 	err = tx.Commit()
 	if err != nil {
 		return
@@ -336,20 +372,21 @@ func (store Datastore) ResolveAlbumNameFromURI(uri string) (string, error) {
 // ResolveNameToURI function for the album predicate in the predicateconfig registry.
 func (store Datastore) resolveOrCreateAlbumByName(name string) (album AlbumV3, err error) {
 	type albumRow struct {
-		ID   int    `db:"id"`
-		Name string `db:"name"`
+		ID    int            `db:"id"`
+		Name  string         `db:"name"`
+		Image sql.NullString `db:"image"`
 	}
 	var row albumRow
-	err = store.DB.Get(&row, "SELECT id, name FROM album WHERE name = $1", name)
+	err = store.DB.Get(&row, "SELECT id, name, image FROM album WHERE name = $1", name)
 	if err == nil {
-		album = AlbumV3{ID: row.ID, Name: row.Name, URI: store.albumURI(row.ID)}
+		album = AlbumV3{ID: row.ID, Name: row.Name, URI: store.albumURI(row.ID), Image: nullStringToPtr(row.Image)}
 		return
 	}
 	if err.Error() != "sql: no rows in result set" {
 		return
 	}
 	err = nil
-	return store.createAlbum(name)
+	return store.createAlbum(name, nil)
 }
 
 // resolveAlbumNameFromURI extracts the album id from a URI and returns the
@@ -375,7 +412,7 @@ func writeAlbumRDFByID(store Datastore, w http.ResponseWriter, id int, rdfType s
 		writeRDFResponse(w, nil, rdfType, err)
 		return
 	}
-	graph, err := rdfgen.AlbumToRdf([]rdfgen.AlbumData{{ID: album.ID, Name: album.Name}})
+	graph, err := rdfgen.AlbumToRdf([]rdfgen.AlbumData{{ID: album.ID, Name: album.Name, Image: album.Image}})
 	writeRDFResponse(w, graph, rdfType, err)
 }
 
@@ -403,13 +440,17 @@ func (store Datastore) AlbumsV3Controller(w http.ResponseWriter, r *http.Request
 				return
 			}
 			var input struct {
-				Name string `json:"name"`
+				Name  string  `json:"name"`
+				Image *string `json:"image"`
 			}
 			if err = json.Unmarshal(body, &input); err != nil || input.Name == "" {
 				writeV3ErrorResponse(w, http.StatusBadRequest, "Request body must include a non-empty \"name\" field", "bad_request")
 				return
 			}
-			album, err := store.createAlbum(input.Name)
+			if !validateImage(w, input.Image) {
+				return
+			}
+			album, err := store.createAlbum(input.Name, input.Image)
 			if err != nil {
 				if err.Error() == "album_duplicate_name" {
 					writeV3ErrorResponse(w, http.StatusConflict, "An album with that name already exists", "duplicate_name")
@@ -481,13 +522,17 @@ func (store Datastore) AlbumsV3Controller(w http.ResponseWriter, r *http.Request
 				return
 			}
 			var input struct {
-				Name string `json:"name"`
+				Name  string  `json:"name"`
+				Image *string `json:"image"`
 			}
 			if err = json.Unmarshal(body, &input); err != nil || input.Name == "" {
 				writeV3ErrorResponse(w, http.StatusBadRequest, "Request body must include a non-empty \"name\" field", "bad_request")
 				return
 			}
-			album, err := store.updateAlbum(id, input.Name)
+			if !validateImage(w, input.Image) {
+				return
+			}
+			album, err := store.updateAlbum(id, input.Name, input.Image)
 			if err != nil {
 				if err.Error() == "album_duplicate_name" {
 					writeV3ErrorResponse(w, http.StatusConflict, "An album with that name already exists", "duplicate_name")
