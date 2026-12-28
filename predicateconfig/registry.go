@@ -132,6 +132,15 @@ var registry = map[string]Config{
 		},
 	},
 
+	// The image URL is both the name (which lucos_media_manager reads) and the uri.
+	"img": {
+		ValueShape:           ValueShapeURIObject,
+		PredicateURI:         "http://xmlns.com/foaf/0.1/depiction",
+		NameIsURL:            true,
+		LoganneHumanReadable: func(trackName string) string { return "Track " + trackName + " image changed" },
+		LoganneLevel:         "detail",
+	},
+
 	// Literal predicates — value column → rdf:Literal.
 	// Well-known predicates use external vocabulary URIs where appropriate.
 	"added": {

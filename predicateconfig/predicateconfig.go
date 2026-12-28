@@ -5,8 +5,10 @@ package predicateconfig
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
+	"unicode"
 )
 
 // ValueShape represents the RDF shape of a predicate's value.
@@ -127,11 +129,25 @@ type Config struct {
 	// deciding whether to emit a bespoke or generic message.
 	LoganneSilent bool
 
+	// NameIsURL marks a predicate whose value is an http(s) URL, stored as both name and uri.
+	NameIsURL bool
+
 	// AllowedOrigins, if non-nil, holds symbolic origin identifiers (OriginEolas,
 	// OriginMediaMetadataManager) whose actual base URLs must prefix URI values of
 	// this predicate. Resolved to real URLs at validation time by ValidateURIOrigin.
 	// If all identifiers resolve to empty strings (env var unset), validation is skipped.
 	AllowedOrigins []string
+}
+
+// IsHTTPURL reports whether value is an absolute http or https URL which is safe to emit as an IRI.
+func IsHTTPURL(value string) bool {
+	if strings.IndexFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("<>\"{}|^`\\", r)
+	}) >= 0 {
+		return false
+	}
+	parsed, err := url.Parse(value)
+	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
 }
 
 // RequiresURI reports whether this predicate produces an IRI object in RDF output

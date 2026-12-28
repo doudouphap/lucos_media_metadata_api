@@ -80,15 +80,34 @@ func writeV3TagValidationError(w http.ResponseWriter, predicate string, message 
 // Returns the offending predicate name and an error message if any value is invalid:
 //   - a nil slice for a predicate (use [] to clear, not null)
 //   - a value with both name and uri empty (no identifying information)
+//   - for URL predicates, a value which isn't one http(s) URL
+//
+// For URL predicates it also fills in whichever of name and uri was omitted, so that
+// change detection sees the values which will be stored.
 func validateTagsV3(tags map[string][]TagValueV3) (predicate string, message string, invalid bool) {
 	for pred, values := range tags {
 		if values == nil {
 			return pred, "tag value array must not be null; use [] to clear", true
 		}
-		for _, v := range values {
+		for i, v := range values {
 			if v.Name == "" && v.URI == "" {
 				return pred, "tag value name must be non-empty", true
 			}
+			if !predicateconfig.GetConfig(pred).NameIsURL {
+				continue
+			}
+			if v.Name == "" {
+				v.Name = v.URI
+			} else if v.URI == "" {
+				v.URI = v.Name
+			}
+			if v.Name != v.URI {
+				return pred, "tag value name and uri must be the same URL", true
+			}
+			if !predicateconfig.IsHTTPURL(v.URI) {
+				return pred, "tag value must be an http or https URL", true
+			}
+			values[i] = v
 		}
 	}
 	return "", "", false
@@ -130,7 +149,7 @@ func writeV3Error(w http.ResponseWriter, err error) {
 func TrackToV3(t Track) TrackV3 {
 	tags := make(map[string][]TagValueV3)
 	for _, tag := range t.Tags {
-		tags[tag.PredicateID] = append(tags[tag.PredicateID], TagValueV3{Name: tag.Value, URI: tag.URI})
+		tags[tag.PredicateID] = append(tags[tag.PredicateID], TagValueV3{Name: tag.Value, URI: tag.URI, Image: tag.Image})
 	}
 	return TrackV3{
 		Fingerprint: t.Fingerprint,

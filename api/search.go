@@ -67,6 +67,10 @@ func (store Datastore) searchByPredicates(predicates map[string]string, uriPredi
 		}
 		track.Collections = &collections
 	}
+	err = store.addEntityImagesToAll(tracks)
+	if err != nil {
+		return
+	}
 	err = store.DB.Get(&totalTracks, "SELECT COUNT(*) FROM ("+countQuery+")", values...)
 	return
 }

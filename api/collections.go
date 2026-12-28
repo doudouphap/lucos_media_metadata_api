@@ -113,6 +113,10 @@ func (store Datastore) getTracksInCollection(slug string, offset int, limit int)
 			return
 		}
 	}
+	err = store.addEntityImagesToAll(tracks)
+	if err != nil {
+		return
+	}
 
 	totalTracks, err = store.getTrackCountForCollection(slug)
 	return
@@ -437,11 +441,15 @@ func (store Datastore) getRandomTracksInCollection(slug string, count int) (coll
 
 	for _, trackID := range selectedIDs {
 		var track Track
-		track, err = store.getTrackDataByField("id", trackID)
+		track, err = store.getTrackWithoutImages("id", trackID)
 		if err != nil {
 			return
 		}
 		tracks = append(tracks, track)
+	}
+	err = store.addEntityImagesToAll(tracks)
+	if err != nil {
+		return
 	}
 
 	totalPages := 0

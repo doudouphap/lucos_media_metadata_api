@@ -342,6 +342,16 @@ func (store Datastore) updateCreateTrackDataByField(filterField string, value in
  *
  */
 func (store Datastore) getTrackDataByField(field string, value interface{}) (track Track, err error) {
+	track, err = store.getTrackWithoutImages(field, value)
+	if err != nil {
+		return
+	}
+	err = store.addEntityImages(&track)
+	return
+}
+
+// getTrackWithoutImages is for callers which load several tracks and add images to them all at once.
+func (store Datastore) getTrackWithoutImages(field string, value interface{}) (track Track, err error) {
 	track = Track{}
 	err = store.DB.Get(&track, "SELECT id, url, fingerprint, duration, weighting FROM track WHERE "+field+"=$1", value)
 	if err != nil {
@@ -514,6 +524,10 @@ func (store Datastore) getRandomTracks(count int) (tracks []Track, err error) {
 		tracks = append(tracks, track)
 	}
 	err = tx.Commit();
+	if err != nil {
+		return
+	}
+	err = store.addEntityImagesToAll(tracks)
 	return
 }
 

@@ -10,8 +10,8 @@ import (
 // validates structural invariants across the whole registry.
 func TestRegistryValidity(t *testing.T) {
 	for id, c := range registry {
-		// URIObject predicates must have AllowedOrigins set.
-		if c.ValueShape == ValueShapeURIObject && c.AllowedOrigins == nil {
+		// URIObject predicates must have AllowedOrigins set, unless any http(s) URL is allowed.
+		if c.ValueShape == ValueShapeURIObject && c.AllowedOrigins == nil && !c.NameIsURL {
 			t.Errorf("predicate %q: URIObject predicate must have AllowedOrigins set", id)
 		}
 		// Non-URIObject predicates must not have AllowedOrigins set.
@@ -70,8 +70,8 @@ func TestMultiValueCount(t *testing.T) {
 // TestURIObjectCount checks the expected number of URIObject predicates.
 func TestURIObjectCount(t *testing.T) {
 	count := len(URIObjectPredicates())
-	if count != 16 {
-		t.Errorf("expected 16 URIObject predicates, got %d", count)
+	if count != 17 {
+		t.Errorf("expected 17 URIObject predicates, got %d", count)
 	}
 }
 

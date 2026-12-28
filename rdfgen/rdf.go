@@ -116,13 +116,13 @@ func ExportRDF(dbPath, outFile string) error {
 	}
 	defer rows.Close()
 
-	albumRows, err := db.Query(`SELECT id, name FROM album ORDER BY id`)
+	albumRows, err := db.Query(`SELECT id, name, image FROM album ORDER BY id`)
 	if err != nil {
 		return err
 	}
 	defer albumRows.Close()
 
-	artistRows, err := db.Query(`SELECT id, name, person_uri FROM artist ORDER BY id`)
+	artistRows, err := db.Query(`SELECT id, name, person_uri, image FROM artist ORDER BY id`)
 	if err != nil {
 		return err
 	}
@@ -142,8 +142,12 @@ func ExportRDF(dbPath, outFile string) error {
 	var albums []AlbumData
 	for albumRows.Next() {
 		var a AlbumData
-		if err := albumRows.Scan(&a.ID, &a.Name); err != nil {
+		var image sql.NullString
+		if err := albumRows.Scan(&a.ID, &a.Name, &image); err != nil {
 			return err
+		}
+		if image.Valid {
+			a.Image = &image.String
 		}
 		albums = append(albums, a)
 	}
@@ -159,9 +163,12 @@ func ExportRDF(dbPath, outFile string) error {
 	var artists []ArtistData
 	for artistRows.Next() {
 		var a ArtistData
-		var personURIRaw sql.NullString
-		if err := artistRows.Scan(&a.ID, &a.Name, &personURIRaw); err != nil {
+		var personURIRaw, image sql.NullString
+		if err := artistRows.Scan(&a.ID, &a.Name, &personURIRaw, &image); err != nil {
 			return err
+		}
+		if image.Valid {
+			a.Image = &image.String
 		}
 		if personURIRaw.Valid && personURIRaw.String != "" {
 			a.PersonURI = &personURIRaw.String
@@ -274,10 +281,17 @@ func TrackToRdf(rows *sql.Rows) (*rdf2go.Graph, int, error) {
 	}
 	return g, trackCount, nil
 }
+func addDepiction(g *rdf2go.Graph, subject rdf2go.Term, image *string) {
+	if image != nil && *image != "" {
+		g.AddTriple(subject, rdf2go.NewResource("http://xmlns.com/foaf/0.1/depiction"), rdf2go.NewResource(*image))
+	}
+}
+
 // AlbumData holds the fields needed by AlbumToRdf to build album RDF triples.
 type AlbumData struct {
 	ID   int
 	Name string
+	Image     *string // nil if none
 }
 
 // AlbumToRdf converts a slice of albums into an RDF graph.
@@ -314,6 +328,7 @@ func AlbumToRdf(albums []AlbumData) (*rdf2go.Graph, error) {
 		g.AddTriple(subject,
 			rdf2go.NewResource("http://www.w3.org/2004/02/skos/core#prefLabel"),
 			rdf2go.NewLiteral(album.Name))
+		addDepiction(g, subject, album.Image)
 	}
 
 	return g, nil
@@ -324,6 +339,7 @@ type ArtistData struct {
 	ID        int
 	Name      string
 	PersonURI *string // nil if no identity link (ADR-0009)
+	Image     *string // nil if none
 }
 
 // ArtistToRdf converts a slice of artists into an RDF graph.
@@ -388,6 +404,7 @@ func ArtistToRdf(artists []ArtistData) (*rdf2go.Graph, error) {
 		g.AddTriple(subject,
 			rdf2go.NewResource("http://www.w3.org/2004/02/skos/core#prefLabel"),
 			rdf2go.NewLiteral(artist.Name))
+		addDepiction(g, subject, artist.Image)
 
 		// ADR-0009 identity link: emit owl:sameAs + eolas:preferredIdentifier when
 		// a manually-curated eolas:Person URI is stored for this artist.  Groups and

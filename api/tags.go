@@ -13,6 +13,7 @@ type Tag struct {
 	PredicateID string
 	Value       string
 	URI         string `db:"uri"`
+	Image       string `db:"-"` // image of the album or artist the tag refers to
 }
 
 // TagList is the internal representation of tags for a track.
@@ -57,8 +58,9 @@ func (tl *TagList) SetValue(predicate string, value string) {
 // All predicates use the same shape: {"name": "...", "uri": "..."}.
 // The "uri" field is omitted when empty.
 type TagValueV3 struct {
-	Name string `json:"name"`
-	URI  string `json:"uri,omitempty"`
+	Name  string `json:"name"`
+	URI   string `json:"uri,omitempty"`
+	Image string `json:"image,omitempty"` // read-only; album and artist tags only
 }
 
 /**

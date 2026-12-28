@@ -42,6 +42,23 @@ Then, to view coverage report in browser, run:
 `go tool cover -html=coverage.out`
 
 
+## Images
+
+This API stores image URLs; the images themselves are held elsewhere (normally lucos_images). Every URL must be `http` or `https`. All are published in RDF as `foaf:depiction`.
+
+**Tracks** use the `img` tag, which holds one URL as both `name` and `uri` (send either or both):
+
+```
+PATCH /v3/tracks/{id}
+{"tags": {"img": [{"name": "https://images.l42.eu/images/..."}]}}
+```
+
+Send `"img": []` to remove it. A change to `img` alone is sent to Loganne at level `detail`.
+
+**Albums and artists** have an optional `image` field, accepted by `POST /v3/albums`, `PUT /v3/albums/{id}` and the `artists` equivalents. On `PUT`, leaving `image` out keeps it and `""` clears it. `name` is still required. When merging, the target keeps its image, or takes the first one from the sources.
+
+Wherever a track is returned, its `album` and `artist` tags include the `image` of each, if it has one. That field is read-only.
+
 ## Backing Up
 Copy the file from the docker host at /var/lib/docker/volumes/lucos_media_metadata_api_db/_data/media.sqlite
 For example:

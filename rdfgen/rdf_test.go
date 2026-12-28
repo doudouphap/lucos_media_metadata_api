@@ -87,8 +87,8 @@ func TestExportRDF(t *testing.T) {
 	_, err = db.Exec(`
 	CREATE TABLE track (id INTEGER PRIMARY KEY, url TEXT, duration INTEGER);
 	CREATE TABLE tag (trackid INTEGER, predicateid TEXT, value TEXT, uri TEXT);
-	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT);
-	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT);
+	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT, image TEXT);
+	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT, image TEXT);
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -158,8 +158,8 @@ func TestExportRDFRejectsEmptyTrackTable(t *testing.T) {
 	_, err = db.Exec(`
 	CREATE TABLE track (id INTEGER PRIMARY KEY, url TEXT, duration INTEGER);
 	CREATE TABLE tag (trackid INTEGER, predicateid TEXT, value TEXT, uri TEXT);
-	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT);
-	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT);
+	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT, image TEXT);
+	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT, image TEXT);
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -194,8 +194,8 @@ func TestExportRDFUsesTagUriForAboutMentions(t *testing.T) {
 	_, err = db.Exec(`
 	CREATE TABLE track (id INTEGER PRIMARY KEY, url TEXT, duration INTEGER);
 	CREATE TABLE tag (trackid INTEGER, predicateid TEXT, value TEXT, uri TEXT);
-	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT);
-	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT);
+	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT, image TEXT);
+	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT, image TEXT);
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -319,8 +319,8 @@ func TestExportRDFSkipsTagsWithNoUri(t *testing.T) {
 	_, err = db.Exec(`
 	CREATE TABLE track (id INTEGER PRIMARY KEY, url TEXT, duration INTEGER);
 	CREATE TABLE tag (trackid INTEGER, predicateid TEXT, value TEXT, uri TEXT);
-	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT);
-	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT);
+	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT, image TEXT);
+	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT, image TEXT);
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -554,8 +554,8 @@ func TestExportRDFIncludesAlbums(t *testing.T) {
 	_, err = db.Exec(`
 	CREATE TABLE track (id INTEGER PRIMARY KEY, url TEXT, duration INTEGER);
 	CREATE TABLE tag (trackid INTEGER, predicateid TEXT, value TEXT, uri TEXT);
-	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT);
-	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT);
+	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT, image TEXT);
+	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT, image TEXT);
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -662,8 +662,8 @@ func TestExportRDFTrackLanguageEmission(t *testing.T) {
 	_, err = db.Exec(`
 	CREATE TABLE track (id INTEGER PRIMARY KEY, url TEXT, duration INTEGER);
 	CREATE TABLE tag (trackid INTEGER, predicateid TEXT, value TEXT, uri TEXT);
-	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT);
-	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT);
+	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT, image TEXT);
+	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT, image TEXT);
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -885,8 +885,8 @@ func TestExportRDFSKOSConceptEmission(t *testing.T) {
 	_, err = db.Exec(`
 	CREATE TABLE track (id INTEGER PRIMARY KEY, url TEXT, duration INTEGER);
 	CREATE TABLE tag (trackid INTEGER, predicateid TEXT, value TEXT, uri TEXT);
-	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT);
-	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT);
+	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT, image TEXT);
+	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT, image TEXT);
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -1012,8 +1012,8 @@ func TestExportRDFIncludesArtists(t *testing.T) {
 	_, err = db.Exec(`
 	CREATE TABLE track (id INTEGER PRIMARY KEY, url TEXT, duration INTEGER);
 	CREATE TABLE tag (trackid INTEGER, predicateid TEXT, value TEXT, uri TEXT);
-	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT);
-	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT);
+	CREATE TABLE album (id INTEGER PRIMARY KEY, name TEXT, image TEXT);
+	CREATE TABLE artist (id INTEGER PRIMARY KEY, name TEXT, person_uri TEXT, image TEXT);
 	`)
 	if err != nil {
 		t.Fatal(err)

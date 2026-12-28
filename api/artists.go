@@ -21,6 +21,7 @@ type ArtistV3 struct {
 	Name      string  `json:"name"`
 	URI       string  `json:"uri"`
 	PersonURI *string `json:"personUri,omitempty"` // optional eolas:Person identity link (ADR-0009)
+	Image     *string `json:"image,omitempty"`
 }
 
 // validateArtistPersonURI checks that personURI, if non-empty, starts with the
@@ -86,6 +87,7 @@ func (store Datastore) getAllArtists(rawpage, q string) (list ArtistListV3, err 
 		ID        int            `db:"id"`
 		Name      string         `db:"name"`
 		PersonURI sql.NullString `db:"person_uri"`
+		Image     sql.NullString `db:"image"`
 	}
 
 	var total int
@@ -96,13 +98,13 @@ func (store Datastore) getAllArtists(rawpage, q string) (list ArtistListV3, err 
 		if err != nil {
 			return
 		}
-		err = store.DB.Select(&rows, "SELECT id, name, person_uri FROM artist WHERE name LIKE $1 ORDER BY name LIMIT $2 OFFSET $3", like, limit, offset)
+		err = store.DB.Select(&rows, "SELECT id, name, person_uri, image FROM artist WHERE name LIKE $1 ORDER BY name LIMIT $2 OFFSET $3", like, limit, offset)
 	} else {
 		err = store.DB.Get(&total, "SELECT COUNT(*) FROM artist")
 		if err != nil {
 			return
 		}
-		err = store.DB.Select(&rows, "SELECT id, name, person_uri FROM artist ORDER BY name LIMIT $1 OFFSET $2", limit, offset)
+		err = store.DB.Select(&rows, "SELECT id, name, person_uri, image FROM artist ORDER BY name LIMIT $1 OFFSET $2", limit, offset)
 	}
 	if err != nil {
 		return
@@ -115,6 +117,7 @@ func (store Datastore) getAllArtists(rawpage, q string) (list ArtistListV3, err 
 			Name:      row.Name,
 			URI:       store.artistURI(row.ID),
 			PersonURI: nullStringToPtr(row.PersonURI),
+			Image:     nullStringToPtr(row.Image),
 		}
 	}
 
@@ -133,9 +136,10 @@ func (store Datastore) getArtistByID(id int) (artist ArtistV3, err error) {
 		ID        int            `db:"id"`
 		Name      string         `db:"name"`
 		PersonURI sql.NullString `db:"person_uri"`
+		Image     sql.NullString `db:"image"`
 	}
 	var row artistRow
-	err = store.DB.Get(&row, "SELECT id, name, person_uri FROM artist WHERE id = $1", id)
+	err = store.DB.Get(&row, "SELECT id, name, person_uri, image FROM artist WHERE id = $1", id)
 	if err != nil {
 		if err.Error() == "sql: no rows in result set" {
 			err = errors.New("Artist Not Found")
@@ -147,6 +151,7 @@ func (store Datastore) getArtistByID(id int) (artist ArtistV3, err error) {
 		Name:      row.Name,
 		URI:       store.artistURI(row.ID),
 		PersonURI: nullStringToPtr(row.PersonURI),
+		Image:     nullStringToPtr(row.Image),
 	}
 	return
 }
@@ -163,9 +168,12 @@ func nullStringToPtr(ns sql.NullString) *string {
 
 // createArtist inserts a new artist with the given name and returns the created ArtistV3.
 // Returns an "artist_duplicate_name" error if the name already exists.
-func (store Datastore) createArtist(name string) (artist ArtistV3, err error) {
+func (store Datastore) createArtist(name string, image *string) (artist ArtistV3, err error) {
 	slog.Info("Create Artist", "name", name)
-	result, err := store.DB.Exec("INSERT INTO artist(name) VALUES($1)", name)
+	if image != nil && *image == "" {
+		image = nil
+	}
+	result, err := store.DB.Exec("INSERT INTO artist(name, image) VALUES($1, $2)", name, image)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			err = errors.New("artist_duplicate_name")
@@ -177,9 +185,10 @@ func (store Datastore) createArtist(name string) (artist ArtistV3, err error) {
 		return
 	}
 	artist = ArtistV3{
-		ID:   int(id64),
-		Name: name,
-		URI:  store.artistURI(int(id64)),
+		ID:    int(id64),
+		Name:  name,
+		URI:   store.artistURI(int(id64)),
+		Image: image,
 	}
 	store.Loganne.artistPost("artistCreated", "Artist \""+name+"\" created", artist, true)
 	return
@@ -193,8 +202,17 @@ func (store Datastore) createArtist(name string) (artist ArtistV3, err error) {
 //   - pointer to "": clear person_uri (set to NULL — un-curate the identity link)
 //   - pointer to non-empty string: set person_uri to that value
 //
+// image follows the same semantics. Nothing is written or sent to Loganne if nothing would change.
+//
 // Returns "Artist Not Found" if the id doesn't exist.
-func (store Datastore) updateArtist(id int, name string, personURI *string) (artist ArtistV3, err error) {
+func (store Datastore) updateArtist(id int, name string, personURI *string, image *string) (artist ArtistV3, err error) {
+	current, err := store.getArtistByID(id)
+	if err != nil {
+		return
+	}
+	if current.Name == name && !optionalFieldChanged(current.PersonURI, personURI) && !optionalFieldChanged(current.Image, image) {
+		return current, nil
+	}
 	slog.Info("Update Artist", "id", id, "name", name)
 
 	tx, err := store.DB.Beginx()
@@ -231,6 +249,12 @@ func (store Datastore) updateArtist(id int, name string, personURI *string) (art
 		_ = tx.Rollback()
 		err = errors.New("Artist Not Found")
 		return
+	}
+
+	if image != nil {
+		if _, err = tx.Exec("UPDATE artist SET image = NULLIF($1, '') WHERE id = $2", *image, id); err != nil {
+			return
+		}
 	}
 
 	// Cascade the name change to all tag rows referencing this artist.
@@ -332,6 +356,19 @@ func (store Datastore) mergeArtists(targetID int, sourceIDs []int) (artist Artis
 		}
 	}
 
+	// The target keeps its image; without one it takes the first from the sources.
+	if target.Image == nil {
+		for _, src := range sources {
+			if src.Image != nil {
+				if _, err = tx.Exec("UPDATE artist SET image = $1 WHERE id = $2", *src.Image, targetID); err != nil {
+					return
+				}
+				target.Image = src.Image
+				break
+			}
+		}
+	}
+
 	err = tx.Commit()
 	if err != nil {
 		return
@@ -368,18 +405,19 @@ func (store Datastore) resolveOrCreateArtistByName(name string) (artist ArtistV3
 		ID        int            `db:"id"`
 		Name      string         `db:"name"`
 		PersonURI sql.NullString `db:"person_uri"`
+		Image     sql.NullString `db:"image"`
 	}
 	var row artistRow
-	err = store.DB.Get(&row, "SELECT id, name, person_uri FROM artist WHERE name = $1", name)
+	err = store.DB.Get(&row, "SELECT id, name, person_uri, image FROM artist WHERE name = $1", name)
 	if err == nil {
-		artist = ArtistV3{ID: row.ID, Name: row.Name, URI: store.artistURI(row.ID), PersonURI: nullStringToPtr(row.PersonURI)}
+		artist = ArtistV3{ID: row.ID, Name: row.Name, URI: store.artistURI(row.ID), PersonURI: nullStringToPtr(row.PersonURI), Image: nullStringToPtr(row.Image)}
 		return
 	}
 	if err.Error() != "sql: no rows in result set" {
 		return
 	}
 	err = nil
-	return store.createArtist(name)
+	return store.createArtist(name, nil)
 }
 
 // resolveArtistNameFromURI extracts the artist id from a URI and returns the
@@ -404,7 +442,7 @@ func writeArtistRDFByID(store Datastore, w http.ResponseWriter, id int, rdfType 
 		writeRDFResponse(w, nil, rdfType, err)
 		return
 	}
-	graph, err := rdfgen.ArtistToRdf([]rdfgen.ArtistData{{ID: artist.ID, Name: artist.Name, PersonURI: artist.PersonURI}})
+	graph, err := rdfgen.ArtistToRdf([]rdfgen.ArtistData{{ID: artist.ID, Name: artist.Name, Image: artist.Image, PersonURI: artist.PersonURI}})
 	writeRDFResponse(w, graph, rdfType, err)
 }
 
@@ -432,13 +470,17 @@ func (store Datastore) ArtistsV3Controller(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			var input struct {
-				Name string `json:"name"`
+				Name  string  `json:"name"`
+				Image *string `json:"image"`
 			}
 			if err = json.Unmarshal(body, &input); err != nil || input.Name == "" {
 				writeV3ErrorResponse(w, http.StatusBadRequest, "Request body must include a non-empty \"name\" field", "bad_request")
 				return
 			}
-			artist, err := store.createArtist(input.Name)
+			if !validateImage(w, input.Image) {
+				return
+			}
+			artist, err := store.createArtist(input.Name, input.Image)
 			if err != nil {
 				if err.Error() == "artist_duplicate_name" {
 					writeV3ErrorResponse(w, http.StatusConflict, "An artist with that name already exists", "duplicate_name")
@@ -512,6 +554,7 @@ func (store Datastore) ArtistsV3Controller(w http.ResponseWriter, r *http.Reques
 			var input struct {
 				Name      string  `json:"name"`
 				PersonURI *string `json:"personUri"`
+				Image     *string `json:"image"`
 			}
 			if err = json.Unmarshal(body, &input); err != nil || input.Name == "" {
 				writeV3ErrorResponse(w, http.StatusBadRequest, "Request body must include a non-empty \"name\" field", "bad_request")
@@ -524,7 +567,10 @@ func (store Datastore) ArtistsV3Controller(w http.ResponseWriter, r *http.Reques
 					return
 				}
 			}
-			artist, err := store.updateArtist(id, input.Name, input.PersonURI)
+			if !validateImage(w, input.Image) {
+				return
+			}
+			artist, err := store.updateArtist(id, input.Name, input.PersonURI, input.Image)
 			if err != nil {
 				if err.Error() == "artist_duplicate_name" {
 					writeV3ErrorResponse(w, http.StatusConflict, "An artist with that name already exists", "duplicate_name")
